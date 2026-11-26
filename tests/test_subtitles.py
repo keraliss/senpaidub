@@ -264,3 +264,16 @@ def test_karaoke_syllables_dont_outvote_dialogue():
     assert all(a >= 1_000_000 for a, _ in song_spans(subs))
     kept = filter_dialogue(subs, exclude_styles="EDR").lines
     assert sum(1 for line in kept if line.text.startswith("Line")) == 30
+
+
+def test_numbered_chapters_of_song_length_are_op_ed():
+    # Redo of Healer: chapters are just numbered; OP and ED are the 90 s ones near each end.
+    def ch(a, b, title):
+        return {"start_time": str(a), "end_time": str(b), "tags": {"title": title}}
+
+    chapters = [ch(0, 22, "Chapter 01"), ch(22, 112, "Chapter 02"), ch(112, 778, "Chapter 03"),
+                ch(778, 1329, "Chapter 04"), ch(1329, 1419, "Chapter 05"), ch(1419, 1470, "Chapter 06")]  # fmt: skip
+    assert chapter_song_spans(chapters) == [(22_000, 112_000), (1_329_000, 1_419_000)]
+    # A 90 s chapter mid-episode, or a named non-song chapter of that length, is dialogue.
+    assert chapter_song_spans([ch(0, 600, "1"), ch(600, 690, "2"), ch(690, 1400, "3")]) == []
+    assert chapter_song_spans([ch(0, 90, "Prologue"), ch(90, 1400, "Main")]) == []

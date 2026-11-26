@@ -1,5 +1,8 @@
 """Read burned-in ("hardsubbed") English subtitles off the picture, macOS only.
 
+The same scanner reads image subtitle tracks (PGS/VobSub): they are drawn onto a black copy of
+the frame first (`image_sub`), so the text keeps its on-screen size and position.
+
 1. Decode the bottom strip of the video at a few frames per second.
 2. Find subtitle text: thin white strokes with a dark outline on both sides. Line art rarely
    looks like that, and Japanese credits are dropped later by the text filter.
@@ -41,6 +44,7 @@ MERGE_RATIO = 0.85  # neighbouring runs whose texts are this similar are one sub
 MERGE_GAP_S = 0.4
 MIN_EVENT_S = 0.5  # credits flash by; real subtitles stay up longer
 OCR_PROCS = 3
+IMAGE_SUB_LIT = 80  # brightest channel above this on the black canvas of an image subtitle track
 
 SWIFT_SRC = Path(__file__).with_name("ocr_vision.swift")
 
@@ -132,15 +136,54 @@ class Run:
     text: str = ""
 
 
+def canvas_size(video: Path, stream: int) -> tuple[int, int]:
+    """The size image subtitles are drawn for: the subtitle stream's own, else the video's."""
+    for sel in (str(stream), "v:0"):
+        proc = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", sel, "-show_entries", "stream=width,height",
+             "-of", "json", str(video)],
+            capture_output=True, text=True,
+        )  # fmt: skip
+        streams = json.loads(proc.stdout or "{}").get("streams") or [{}]
+        w, h = streams[0].get("width"), streams[0].get("height")
+        if w and h:
+            return int(w), int(h)
+    return 1920, 1080
+
+
+def frame_command(
+    video: Path, image_sub: int | None = None, canvas: tuple[int, int] = (1920, 1080), duration: float | None = None
+) -> list[str]:
+    """ffmpeg command printing the bottom strip of every sampled frame as raw RGB."""
+    # Undo anamorphic storage (e.g. 960x720 shown as 16:9) so text has its on-screen shape.
+    strip = f"scale=iw*sar:ih,setsar=1,scale={WIDTH}:-2,crop={WIDTH}:{STRIP}:0:ih-{STRIP}"
+    if image_sub is None:
+        return ["ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0", "-an", "-sn",
+                "-vf", f"fps={FPS},{strip}", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]  # fmt: skip
+    # The subtitle images over a black canvas: only the text is left, and the video is never
+    # decoded (several times faster than painting the real frames black).
+    w, h = canvas
+    # Render at 4x the sample rate, then sample: at FPS directly, each subtitle showed up one
+    # frame (1/6 s) late, as overlay only picks up a new subtitle on the frame after it starts.
+    black = f"color=c=black:s={w}x{h}:r={FPS * 4}" + (f":d={duration:.3f}" if duration else "")
+    graph = f"[0:v][1:{image_sub}]overlay=eof_action=pass:shortest=0,fps={FPS},{strip}[v]"
+    return ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", black, "-i", str(video),
+            "-filter_complex", graph, "-map", "[v]", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]  # fmt: skip
+
+
 def find_runs(
-    video: Path, work: Path, duration: float | None, on_progress: Callable[[float], None] | None = None
+    video: Path,
+    work: Path,
+    duration: float | None,
+    on_progress: Callable[[float], None] | None = None,
+    image_sub: int | None = None,
 ) -> list[Run]:
-    cmd = [
-        "ffmpeg", "-v", "error", "-i", str(video), "-map", "0:v:0", "-an", "-sn",
-        # Undo anamorphic storage (e.g. 960x720 shown as 16:9) so text has its on-screen shape.
-        "-vf", f"fps={FPS},scale=iw*sar:ih,setsar=1,scale={WIDTH}:-2,crop={WIDTH}:{STRIP}:0:ih-{STRIP}",
-        "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
-    ]  # fmt: skip
+    if image_sub is None:
+        cmd = frame_command(video)
+    else:
+        if not duration:
+            raise UsageError("Reading an image subtitle track needs the video's duration.")
+        cmd = frame_command(video, image_sub, canvas_size(video, image_sub), duration)
     size = WIDTH * STRIP * 3
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert proc.stdout is not None
@@ -163,7 +206,8 @@ def find_runs(
         if len(buf) < size:
             break
         rgb = np.frombuffer(buf, np.uint8).reshape(STRIP, WIDTH, 3)
-        m = text_mask(rgb)
+        # On the black canvas of an image track, every lit pixel is subtitle (any colour, outline or not).
+        m = text_mask(rgb) if image_sub is None else rgb.max(axis=2) > IMAGE_SUB_LIT
         present = np.count_nonzero(m) >= MIN_TEXT_PX
         c = _coarse(m) if present else None
         if c is not None and prev is not None and _same(c, prev) and i - start < MAX_RUN:
@@ -267,13 +311,17 @@ def to_events(runs: list[Run]) -> pysubs2.SSAFile:
 
 
 def extract(
-    video: Path, out: Path, duration: float | None, on_progress: Callable[[float], None] | None = None
+    video: Path,
+    out: Path,
+    duration: float | None,
+    on_progress: Callable[[float], None] | None = None,
+    image_sub: int | None = None,
 ) -> Path:
-    """OCR the burned-in subtitles of `video` into an .srt at `out`."""
+    """OCR the burned-in subtitles of `video` (or its image subtitle stream `image_sub`) into an .srt."""
     if not available():
-        raise UsageError("Reading burned-in subtitles needs macOS (Vision OCR) with Xcode command-line tools.")
+        raise UsageError("Reading subtitles from pictures needs macOS (Vision OCR) with Xcode command-line tools.")
     with tempfile.TemporaryDirectory(prefix="senpaidub-ocr-") as tmp:
-        runs = find_runs(video, Path(tmp), duration, on_progress)
+        runs = find_runs(video, Path(tmp), duration, on_progress, image_sub)
         ocr_runs(runs)
     subs = to_events(runs)
     out.parent.mkdir(parents=True, exist_ok=True)

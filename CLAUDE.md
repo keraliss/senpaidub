@@ -37,7 +37,7 @@ python3.13 -m venv .venv && .venv/bin/pip install -e .
 
 | Engine | Pick it when | Time per 24-min episode | Notes |
 |---|---|---|---|
-| `qwen` (default) | the user wants the best result and has a GPU (Apple Silicon or NVIDIA) | default gentle mode keeps the computer usable, roughly 20 min (not yet measured); `--fast` ~10 min on an Apple M5 GPU (measured, 399 lines) but the machine lags | Clones each original voice; local; no API key. Without a GPU it's several times slower: prefer edge |
+| `qwen` (default) | the user wants the best result and has a GPU (Apple Silicon or NVIDIA) | default gentle mode keeps the computer usable and pauses while a video plays: ~12–16 min on an Apple M5 GPU (measured, 13 episodes, 200–310 lines); `--fast` ~10 min on an Apple M5 GPU (measured, 399 lines) but the machine lags | Clones each original voice; local; no API key. Without a GPU it's several times slower: prefer edge |
 | `edge` | the user wants it fast, has no GPU, or qwen isn't installed | ~3–5 min | Free online Microsoft voices; male/female picked by pitch; needs internet |
 | `google` | the user has a Google Cloud API key | ~3–5 min | Chirp 3 HD voices; key in `GOOGLE_API_KEY` or a `google-api-key` file next to config.toml |
 
@@ -63,7 +63,7 @@ senpaidub serve                                          # local web UI on 127.0
 for f in "/path/to/Show"/*.mkv; do senpaidub "$f" --series-name "Show" || echo "FAILED: $f"; done
 ```
 
-**Long runs** (qwen in its default gentle mode takes roughly 4 hours per season on an Apple Silicon GPU, or 2–2.5 hours with `--fast`): run in the background and log to a file. Lower the priority so the machine stays usable. On macOS, keep it awake and remind the user to stay on the charger with the lid open:
+**Long runs** (qwen in its default gentle mode takes about 3 hours per 13-episode season on an Apple M5 GPU, plus any time a video is playing, or 2–2.5 hours with `--fast`): run in the background and log to a file. Lower the priority so the machine stays usable. On macOS, keep it awake and remind the user to stay on the charger with the lid open:
 
 ```bash
 caffeinate -is nice -n 10 zsh -c 'for f in ...; do senpaidub "$f" --series-name "Show"; done' > dub.log 2>&1
@@ -76,7 +76,7 @@ Report progress from the log. Each episode ends with a `✓ <path>` line and a `
 - The tool prefers an embedded English **text** track (.ass/.srt) and filters out signs, songs, OP/ED, karaoke and TL notes. Check the filtering with `--dry-run --verbose`.
 - **Wrong or empty track:** use `--list-tracks`, then `--sub-track N`. If `--dry-run` shows very few lines, the wrong track was probably picked.
 - **No subtitle track at all** (burned-in/hardsubbed video): on macOS the subtitles are read off the picture with Vision OCR automatically. That needs the Xcode command-line tools for `swiftc`. Elsewhere, ask the user for an `.srt`/`.ass` and pass `--sub-file`.
-- Image subtitle tracks (PGS/VobSub) aren't supported, so a text `--sub-file` is required.
+- Image subtitle tracks (PGS/VobSub): on macOS they're read with the same Vision OCR (about a minute per episode), when the file has no text track or `--sub-track` names one. OCR'd text has no style names, so OP/ED are skipped by chapter: named ones, or numbered chapters of TV-song length (85–95 s) near either end. Elsewhere a text `--sub-file` is required.
 - Too much filtered: `--include-styles REGEX`. Too little filtered: `--exclude-styles REGEX`.
 
 ## Checking the output

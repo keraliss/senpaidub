@@ -192,13 +192,27 @@ def song_spans(subs: pysubs2.SSAFile) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+GENERIC_CHAPTER_RE = re.compile(r"^(?:chapter|ch\.?|part)?\s*\d*$", re.IGNORECASE)
+TV_SONG_S = (85, 95)  # TV-size OP/EDs are almost always 89–91 s
+
+
 def chapter_song_spans(chapters: list[dict]) -> list[tuple[int, int]]:
-    """OP/ED spans from container chapters titled e.g. 'Opening' / 'ED'."""
+    """OP/ED spans from container chapters.
+
+    Chapters titled e.g. 'Opening' / 'ED' count by name. Many releases number their chapters
+    instead ('Chapter 01'...), so a numbered chapter of TV-song length (85–95 s) near the start
+    or end of the episode counts too: subtitles read with OCR have no style names to tell the
+    lyrics apart from dialogue.
+    """
     spans = []
+    total = max((float(c.get("end_time") or 0) for c in chapters), default=0.0)
     for c in chapters:
         title = ((c.get("tags") or {}).get("title") or "").strip()
-        if CHAPTER_SONG_RE.match(title):
-            spans.append((int(float(c["start_time"]) * 1000), int(float(c["end_time"]) * 1000)))
+        a, b = float(c["start_time"]), float(c["end_time"])
+        near_edge = a <= total * SONG_EDGE_FRACTION[0] or b >= total * SONG_EDGE_FRACTION[1]
+        song_length = TV_SONG_S[0] <= b - a <= TV_SONG_S[1]
+        if CHAPTER_SONG_RE.match(title) or (GENERIC_CHAPTER_RE.match(title) and song_length and near_edge):
+            spans.append((int(a * 1000), int(b * 1000)))
     return spans
 
 

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import ffmpeg, hardsubs, subtitles
 from .errors import SenpaiDubError
-from .probe import MediaInfo, Stream, choose_subtitle_stream, probe
+from .probe import MediaInfo, Stream, choose_subtitle_stream, image_subtitle_to_read, probe
 
 
 def _resolution(video: Path) -> str | None:
@@ -43,7 +43,8 @@ def _track(video: Path, info: MediaInfo, s: Stream, chosen: int | None, inc, exc
         "lines": None, "skipped": None, "error": None,
     }  # fmt: skip
     if not s.is_text_sub:
-        d["error"] = "image subtitles aren't supported"
+        # Reading an image track takes about a minute (OCR), too slow for a preview.
+        d["error"] = (None if hardsubs.available() else "image subtitles need macOS (OCR)")
         return d
     try:
         with tempfile.TemporaryDirectory(prefix="senpaidub-preview-") as tmp:
@@ -58,10 +59,12 @@ def preview(video: Path, sub_file: Path | None = None,
             include_styles: str | None = None, exclude_styles: str | None = None) -> dict:
     video = Path(video)
     info = probe(video)
+    ocr = hardsubs.available()
+    image = image_subtitle_to_read(info, None) if ocr else None  # only image tracks: read with OCR
     try:
         chosen = choose_subtitle_stream(info, None).index
     except SenpaiDubError:
-        chosen = None
+        chosen = image.index if image is not None else None
 
     sf = None
     if sub_file is not None:
@@ -74,10 +77,9 @@ def preview(video: Path, sub_file: Path | None = None,
 
     tracks = [_track(video, info, s, chosen, include_styles, exclude_styles) for s in info.subtitles]
     has_text = any(s.is_text_sub for s in info.subtitles)
-    ocr = hardsubs.available()
     if sf is not None:
         source = "sub_file"
-    elif has_text:
+    elif has_text or image is not None:
         source = "track"
     elif not info.subtitles and ocr:
         source = "ocr"
@@ -96,5 +98,5 @@ def preview(video: Path, sub_file: Path | None = None,
             for a in info.audio
         ],
         "subtitles": tracks, "sub_file": sf,
-        "ocr_available": ocr, "needs_ocr": not has_text and sf is None, "auto_source": source,
+        "ocr_available": ocr, "needs_ocr": not has_text and image is None and sf is None, "auto_source": source,
     }  # fmt: skip

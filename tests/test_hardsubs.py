@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from senpaidub import hardsubs
@@ -87,3 +89,13 @@ def test_voices_by_register(tmp_path):
     voices, males, females = voices_by_register(lines, path, "M", "F")
     assert voices == ["M", "F", "F", "M"]  # the silent line follows the previous one
     assert (males, females) == (2, 1)
+
+
+def test_image_track_is_drawn_on_black_without_decoding_the_video():
+    cmd = hardsubs.frame_command(Path("ep.mkv"), image_sub=3, canvas=(1920, 1080), duration=1420.5)
+    joined = " ".join(cmd)
+    assert f"color=c=black:s=1920x1080:r={FPS * 4}:d=1420.500" in joined
+    assert "[0:v][1:3]overlay" in joined and f"fps={FPS}" in joined
+    assert cmd.index("lavfi") < cmd.index("ep.mkv")  # the canvas is input 0, the video input 1
+    plain = hardsubs.frame_command(Path("ep.mkv"))
+    assert "-sn" in plain and "overlay" not in " ".join(plain)

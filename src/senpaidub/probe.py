@@ -128,8 +128,8 @@ def choose_subtitle_stream(info: MediaInfo, sub_track: int | None) -> Stream:
             raise UsageError(f"Stream #{sub_track} is {s.type}, not a subtitle track.")
         if not s.is_text_sub:
             raise NoSubtitlesError(
-                f"Stream #{sub_track} is an image-based subtitle ({s.codec}); "
-                "OCR isn't supported yet. Pick a text track or pass --sub-file."
+                f"Stream #{sub_track} is an image-based subtitle ({s.codec}). Reading it needs macOS "
+                "(Vision OCR); elsewhere pick a text track or pass --sub-file."
             )
         return s
 
@@ -141,19 +141,34 @@ def choose_subtitle_stream(info: MediaInfo, sub_track: int | None) -> Stream:
     if not text:
         codecs = ", ".join(sorted({s.codec for s in subs}))
         raise NoSubtitlesError(
-            f"Only image-based subtitles found ({codecs}); OCR isn't supported yet. "
-            "Supply a text subtitle file with --sub-file PATH."
+            f"Only image-based subtitles found ({codecs}). Reading them needs macOS (Vision OCR); "
+            "elsewhere supply a text subtitle file with --sub-file PATH."
         )
+    return _best_dialogue_track(text)
 
+
+def image_subtitle_to_read(info: MediaInfo, sub_track: int | None) -> Stream | None:
+    """The image subtitle stream (PGS/VobSub) to OCR, when that's the only way to get dialogue:
+    `sub_track` names one, or the file has image tracks and no text track."""
+    if sub_track is not None:
+        match = [s for s in info.streams if s.index == sub_track and s.is_image_sub]
+        return match[0] if match else None
+    if any(s.is_text_sub for s in info.subtitles):
+        return None
+    images = [s for s in info.subtitles if s.is_image_sub]
+    return _best_dialogue_track(images) if images else None
+
+
+def _best_dialogue_track(tracks: list[Stream]) -> Stream:
     def is_full_dialogue(s: Stream) -> bool:
         return not s.forced and not _SIGNS_TRACK_RE.search(s.title)
 
-    english = [s for s in text if s.language in ENGLISH]
+    english = [s for s in tracks if s.language in ENGLISH]
     for pool in (
         [s for s in english if is_full_dialogue(s)],
         english,
-        [s for s in text if is_full_dialogue(s)],
-        text,
+        [s for s in tracks if is_full_dialogue(s)],
+        tracks,
     ):
         if pool:
             return pool[0]

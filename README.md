@@ -42,7 +42,7 @@ Dub an episode:
 senpaidub "Episode 01.mkv"
 ```
 
-The first run downloads the Demucs model. Qwen runs on the GPU (Apple Silicon or NVIDIA) and voices several lines at once: about 10 minutes per 24-minute episode on an M5 MacBook Air with `--fast` (measured). By default it runs in a gentle mode that keeps the computer usable meanwhile: smaller batches, short pauses, and a model restart if its memory grows, which takes roughly twice as long. Set `qwen_mode = "fast"` in `config.toml`, or tick the box in the web UI settings, to always run at full speed. Without a GPU it is several times slower, so use `edge` there.
+The first run downloads the Demucs model. Qwen runs on the GPU (Apple Silicon or NVIDIA) and voices several lines at once: about 10 minutes per 24-minute episode on an M5 MacBook Air with `--fast` (measured). By default it runs in a gentle mode that keeps the computer usable meanwhile: smaller batches, short pauses, a model restart if its memory grows, and on macOS a full pause while any app is playing a video. That took 12–16 minutes per episode on the same Mac (measured). Set `qwen_mode = "fast"` in `config.toml`, or tick the box in the web UI settings, to always run at full speed. Without a GPU it is several times slower, so use `edge` there.
 
 **Fast path (no model download):** skip the setup and use the free Microsoft Edge voices. Male and female voices are picked automatically from the pitch of each original line. This needs an internet connection.
 
@@ -74,7 +74,7 @@ Folder runs skip episodes that already have an output (use `--force` to redo the
 
 | `--tts` | Quality | Speed (one episode) | Cost | Setup |
 |---|---|---|---|---|
-| `qwen` (default) | Best. Clones each original voice | ~10 min with `--fast` on an Apple Silicon GPU (M5), about twice that in the default gentle mode; much slower without a GPU | Free, runs locally | `senpaidub setup qwen` (~4.5 GB) |
+| `qwen` (default) | Best. Clones each original voice | ~10 min with `--fast` on an Apple Silicon GPU (M5), 12–16 min in the default gentle mode; much slower without a GPU | Free, runs locally | `senpaidub setup qwen` (~4.5 GB) |
 | `edge` | Good, generic voices; male/female picked by pitch | Fast | Free (Microsoft Edge online voices) | None, needs internet |
 | `google` | Very natural generic voices (Chirp 3 HD); male/female picked by pitch | Fast | Free tier, then paid (see below) | `pip install -e ".[google]"` + API key |
 
@@ -100,7 +100,7 @@ senpaidub prefers an embedded English text subtitle track (`.ass`, `.srt` and si
 - **Wrong track picked?** Find the right one with `--list-tracks` and pass `--sub-track N`.
 - **No subtitles in the file?** Pass `--sub-file episode.srt` (or `.ass`).
 - **Burned-in (hardsubbed) subtitles:** if a file has no subtitle tracks and you give no `--sub-file`, macOS reads the subtitles off the picture with Apple's Vision OCR. A small Swift helper is compiled on first use, which needs the Xcode command-line tools (`xcode-select --install`). It takes about a minute per episode and only counts centred white text with a dark outline at the bottom of the frame as dialogue.
-- **Image-based subtitle tracks (PGS, VobSub) are not supported.** Use `--sub-file` with a text version.
+- **Image-based subtitle tracks (PGS, VobSub)** are read with OCR on macOS (about a minute per episode). Elsewhere, use `--sub-file` with a text version.
 
 ### Series mode
 
@@ -204,7 +204,7 @@ Exit codes: `0` ok, `1` usage or config error, `2` no usable subtitles, `3` exte
 - It is text-to-speech from fan or official subtitles, not a studio dub: timing follows the subtitles, and lip sync is not attempted.
 - Lines without a subtitle stay in Japanese. Overlapping speakers, whispers and very short lines are hit or miss.
 - Voice cloning is slow on CPU and occasionally produces an odd line.
-- Burned-in subtitle OCR is macOS only. Image-based subtitle tracks (PGS, VobSub) are not read.
+- OCR (burned-in subtitles and image-based tracks such as PGS/VobSub) is macOS only.
 - Output is always Matroska (`.mkv`). DRM-protected files are not supported.
 - Tested on macOS with Apple Silicon only.
 

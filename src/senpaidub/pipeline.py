@@ -21,7 +21,7 @@ from . import ffmpeg, hardsubs, levels, mix, mux, playback, separate, subtitles,
 from .config import cache_dir
 from .download import audio_content_key, download, name_from_url, probe_url
 from .errors import ExternalToolError, NoSubtitlesError, UsageError
-from .probe import MediaInfo, choose_audio_stream, choose_subtitle_stream, probe
+from .probe import MediaInfo, Stream, choose_audio_stream, choose_subtitle_stream, image_subtitle_to_read, probe
 from .report import Reporter, RichReporter
 from .tts import TTSCache, make_backend, synthesize_all
 from .voices import VoiceMap
@@ -216,7 +216,17 @@ def load_dialogue(
     auto_ocr = not info.subtitles and opts.sub_track is None
     if opts.sub_file is None and opts.force_ocr and not hardsubs.available():
         raise UsageError("Reading burned-in subtitles (OCR) needs macOS with the Xcode command-line tools.")
-    if opts.sub_file is None and (opts.force_ocr or auto_ocr) and hardsubs.available():
+    image_sub = None
+    if opts.sub_file is None and not opts.force_ocr and hardsubs.available():
+        image_sub = image_subtitle_to_read(info, opts.sub_track)
+    if image_sub is not None:
+        ocr_file = _burned_in_subtitles(video, info, cache_key, reporter, image_sub)
+        if not ocr_file.stat().st_size:
+            raise NoSubtitlesError(
+                f"No readable English text in image subtitle stream #{image_sub.index}. "
+                "Pick another with --sub-track N, or supply --sub-file PATH."
+            )
+    elif opts.sub_file is None and (opts.force_ocr or auto_ocr) and hardsubs.available():
         # OCR is its own stage, run before (not inside) the "subtitles" stage.
         ocr_file = _burned_in_subtitles(video, info, cache_key, reporter)
         if not ocr_file.stat().st_size:
@@ -230,7 +240,8 @@ def load_dialogue(
             source = f"file {opts.sub_file.name}"
         elif ocr_file is not None:
             subs = subtitles.load(ocr_file)
-            source = "burned-in subtitles (OCR)"
+            source = (f"stream #{image_sub.index} ({image_sub.codec}, OCR)" if image_sub is not None
+                      else "burned-in subtitles (OCR)")  # fmt: skip
         else:
             stream = choose_subtitle_stream(info, opts.sub_track)
             subs = subtitles.load(subtitles.extract(video, stream, work))
@@ -242,7 +253,7 @@ def load_dialogue(
             skip_songs=opts.skip_songs,
             extra_song_spans=subtitles.chapter_song_spans(info.chapters),
         )  # fmt: skip
-    if not result.lines and ocr_file is not None:
+    if not result.lines and ocr_file is not None and image_sub is None:
         raise NoSubtitlesError(
             "This file has no subtitle tracks and no readable burned-in English subtitles. "
             "Supply English subtitles with --sub-file PATH (.srt or .ass)."
@@ -256,15 +267,22 @@ def load_dialogue(
     return result, source, ocr_file
 
 
-def _burned_in_subtitles(video: Path, info: MediaInfo, cache_key: str, reporter: Reporter) -> Path:
-    """OCR the subtitles burned into the picture; cached per episode like the other caches."""
-    key = hashlib.sha256(f"ocr-v2|{cache_key or video.resolve()}".encode()).hexdigest()[:24]
+def _burned_in_subtitles(
+    video: Path, info: MediaInfo, cache_key: str, reporter: Reporter, image_sub: Stream | None = None
+) -> Path:
+    """OCR the subtitles burned into the picture, or an image subtitle stream; cached per episode."""
+    what = f"img{image_sub.index}-v1" if image_sub is not None else "ocr-v2"
+    key = hashlib.sha256(f"{what}|{cache_key or video.resolve()}".encode()).hexdigest()[:24]
     out = cache_dir() / "ocr" / f"{key}.srt"
     if out.is_file():
         return out
-    reporter.info("No subtitle track — reading the burned-in subtitles off the picture (OCR)")
+    if image_sub is not None:
+        reporter.info(f"Subtitle stream #{image_sub.index} is pictures ({image_sub.codec}); reading it with OCR")
+    else:
+        reporter.info("No subtitle track — reading the burned-in subtitles off the picture (OCR)")
     with reporter.stage("ocr", "Reading subtitles", info.duration or None, "seconds") as st:
-        hardsubs.extract(video, out, info.duration, lambda s: st.update(completed=s))
+        hardsubs.extract(video, out, info.duration, lambda s: st.update(completed=s),
+                         image_sub=image_sub.index if image_sub is not None else None)  # fmt: skip
     return out
 
 

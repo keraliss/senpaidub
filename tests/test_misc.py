@@ -286,3 +286,15 @@ def test_qwen_mode_defaults_to_gentle_and_is_checked(tmp_path):
     with pytest.raises(UsageError, match="qwen_mode"):
         validate_config(resolve({}, load_config(p)))
     validate_config(resolve({"qwen_mode": "fast"}, {}))
+
+
+def test_image_track_is_read_with_ocr_only_when_there_is_no_text_track():
+    from senpaidub.probe import image_subtitle_to_read
+
+    pgs_only = info(sub(2, "hdmv_pgs_subtitle", title="Signs"), sub(3, "hdmv_pgs_subtitle"))
+    assert image_subtitle_to_read(pgs_only, None).index == 3  # full dialogue beats signs
+    assert image_subtitle_to_read(pgs_only, 2).index == 2  # an explicit --sub-track wins
+    mixed = info(sub(2, "hdmv_pgs_subtitle"), sub(3))
+    assert image_subtitle_to_read(mixed, None) is None  # a text track is better
+    assert image_subtitle_to_read(mixed, 3) is None
+    assert image_subtitle_to_read(info(), None) is None
